@@ -1,42 +1,60 @@
 import ApplicationServices
 import Carbon.HIToolbox
 import Cocoa
-import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private enum Key {
-        static let method = "method"
-        static let modernTone = "modernTone"
-        static let enabled = "enabled"
-        static let excludedApps = "excludedApps"
-    }
-
     /// Keyboard hooks that rewrite text the same way. Two hooks active at the
     /// same time rewrite each other's output and lose characters.
     private static let conflictingApps: Set<String> = ["EVKey", "OpenKey", "GoTiengViet", "PHTV"]
 
+    /// Browsers whose address bar autocompletes. The hook selects and types
+    /// over old text in them instead of deleting it.
+    private static let browserApps: Set<String> = [
+        "com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "app.zen-browser.zen",
+        "company.thebrowser.Browser", "com.microsoft.edgemac", "com.brave.Browser",
+        "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+    ]
+
+    private static let keyboardSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
+
     private let defaults = UserDefaults.standard
+    private let prefs = Preferences()
     private let engine = VietEngine()
     private lazy var hook = KeyboardHook(engine: engine)
+    private lazy var settingsWindow = SettingsWindowController(prefs: prefs, actions: SettingsActions(
+        addExcludedApps: { [weak self] in self?.addExcludedApp() },
+        startRecording: { [weak self] in self?.startRecordingShortcut() },
+        cancelRecording: { [weak self] in self?.cancelRecordingShortcut() },
+        canRecord: { [weak self] in self?.hook.isRunning ?? false }
+    ))
 
     private var statusItem: NSStatusItem!
     private let conflictItem = NSMenuItem(title: "", action: #selector(quitConflictingApps), keyEquivalent: "")
-    private let enabledItem = NSMenuItem(title: "Vietnamese  (⌃Space)", action: #selector(toggleEnabled), keyEquivalent: "")
+    private let autocorrectItem = NSMenuItem(
+        title: "⚠︎ macOS autocorrect can change Vietnamese words", action: #selector(openKeyboardSettings), keyEquivalent: ""
+    )
+    private let enabledItem = NSMenuItem(title: "", action: #selector(toggleEnabled), keyEquivalent: "")
     private let telexItem = NSMenuItem(title: "Telex", action: #selector(selectMethod(_:)), keyEquivalent: "")
     private let vniItem = NSMenuItem(title: "VNI", action: #selector(selectMethod(_:)), keyEquivalent: "")
     private let modernItem = NSMenuItem(title: "Modern tone placement (hoà, thuỷ)", action: #selector(toggleModernTone), keyEquivalent: "")
     private let excludeCurrentItem = NSMenuItem(title: "", action: #selector(toggleExcludeCurrent), keyEquivalent: "")
     private let excludedListItem = NSMenuItem(title: "Excluded Apps", action: nil, keyEquivalent: "")
+    private let convertItem = NSMenuItem(title: "Convert Clipboard", action: nil, keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+    private let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
     private var permissionTimer: Timer?
 
     /// Last frontmost app other than ViKey. The menu acts on it.
     private var currentApp: NSRunningApplication?
+    /// ViKey itself is in front (Settings window, open panel). Its own text
+    /// fields always get Vietnamese, whatever the last app was.
+    private var selfActive = false
     /// A system input method (not a plain keyboard layout) is selected.
     private var inputMethodActive = false
 
-    private var excludedApps: [String] {
-        get { defaults.stringArray(forKey: Key.excludedApps) ?? [] }
-        set { defaults.set(newValue, forKey: Key.excludedApps) }
+    private var appModes: [String: Bool] {
+        get { defaults.dictionary(forKey: Preferences.Key.appModes) as? [String: Bool] ?? [:] }
+        set { defaults.set(newValue, forKey: Preferences.Key.appModes) }
     }
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -50,10 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The descriptor stays open for the life of the process.
 
-        defaults.register(defaults: [Key.method: 0, Key.modernTone: true, Key.enabled: true])
-        engine.setMethod(defaults.integer(forKey: Key.method))
-        engine.setModernTone(defaults.bool(forKey: Key.modernTone))
-        hook.enabled = defaults.bool(forKey: Key.enabled)
+        installMainMenu()
+        for option in [Preferences.Option.method, .modernTone, .restoreEnglish, .freeMarking, .brackets, .macros, .shortcut] {
+            apply(option)
+        }
+        prefs.onChange = { [weak self] in self?.prefsChanged($0) }
+        hook.enabled = defaults.bool(forKey: Preferences.Key.enabled)
         hook.onToggle = { [weak self] in self?.enabledChanged() }
 
         let workspace = NSWorkspace.shared.notificationCenter
@@ -65,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil
         )
         currentApp = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
+        restoreAppMode()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         buildMenu()
@@ -72,18 +93,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         inputSourceChanged()
     }
 
+    /// An accessory app shows no menu bar, but text fields in the Settings
+    /// window need the Edit key equivalents (⌘C, ⌘V, ⌘Z) and ⌘W.
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appMenu = NSMenu()
+        appMenu.addItem(NSMenuItem(title: "Quit ViKey", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+        edit.addItem(NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"))
+        edit.addItem(.separator())
+        edit.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        let window = NSMenu(title: "Window")
+        window.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        for submenu in [appMenu, edit, window] {
+            let item = NSMenuItem()
+            item.submenu = submenu
+            main.addItem(item)
+        }
+        NSApp.mainMenu = main
+    }
+
     private func buildMenu() {
         let menu = NSMenu()
         menu.delegate = self
-        telexItem.tag = 0
-        vniItem.tag = 1
-        for item in [conflictItem, enabledItem, .separator(), telexItem, vniItem, .separator(),
-                     modernItem, .separator(), excludeCurrentItem, excludedListItem, .separator()] {
+        telexItem.tag = VK_METHOD_TELEX
+        vniItem.tag = VK_METHOD_VNI
+        convertItem.submenu = convertMenu()
+        for item in [conflictItem, autocorrectItem, enabledItem, .separator(), telexItem, vniItem, .separator(),
+                     modernItem, .separator(), excludeCurrentItem, excludedListItem, .separator(),
+                     convertItem, .separator(), loginItem, settingsItem, .separator()] {
             item.target = self
             menu.addItem(item)
         }
         menu.addItem(NSMenuItem(title: "Quit ViKey", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    private func convertMenu() -> NSMenu {
+        let menu = NSMenu()
+        let kinds: [(String, Int)] = [
+            ("Remove Accents", VK_CONV_REMOVE_ACCENTS),
+            ("Unicode → TCVN3", VK_CONV_UNICODE_TO_TCVN3),
+            ("TCVN3 → Unicode", VK_CONV_TCVN3_TO_UNICODE),
+            ("Unicode → VNI Windows", VK_CONV_UNICODE_TO_VNI),
+            ("VNI Windows → Unicode", VK_CONV_VNI_TO_UNICODE),
+        ]
+        for (title, kind) in kinds {
+            let item = NSMenuItem(title: title, action: #selector(convertClipboard(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = kind
+            menu.addItem(item)
+        }
+        return menu
     }
 
     /// Prompts for Accessibility once, then retries until the user grants it.
@@ -98,10 +166,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Preferences
+
+    private func prefsChanged(_ option: Preferences.Option) {
+        apply(option)
+        refresh()
+    }
+
+    private func apply(_ option: Preferences.Option) {
+        switch option {
+        case .method: engine.setMethod(prefs.method)
+        case .modernTone: engine.setModernTone(prefs.modernTone)
+        case .restoreEnglish: engine.setRestoreEnglish(prefs.restoreEnglish)
+        case .freeMarking: engine.setFreeMarking(prefs.freeMarking)
+        case .brackets: engine.setBrackets(prefs.brackets)
+        case .macros: engine.setMacros(prefs.macros)
+        case .shortcut: hook.shortcut = prefs.shortcut
+        case .excludedApps: updateBypass()
+        case .rememberPerApp: break
+        }
+    }
+
     // MARK: State
 
     private var currentAppExcluded: Bool {
-        currentApp?.bundleIdentifier.map(excludedApps.contains) ?? false
+        currentApp?.bundleIdentifier.map(prefs.excludedApps.contains) ?? false
     }
 
     private func runningConflicts() -> [NSRunningApplication] {
@@ -110,25 +199,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Key absent means on: that is the macOS default.
+    private var autocorrectEnabled: Bool {
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let value = CFPreferencesCopyAppValue("NSAutomaticSpellingCorrectionEnabled" as CFString, kCFPreferencesAnyApplication)
+        return value as? Bool ?? true
+    }
+
     /// Excluded apps and system input methods always get plain keys. The
-    /// global V/E mode stays as it is, so the hotkey works everywhere.
+    /// global V/E mode stays as it is, so the shortcut works everywhere.
     private func updateBypass() {
-        hook.bypass = currentAppExcluded || inputMethodActive
+        hook.bypass = (!selfActive && currentAppExcluded) || inputMethodActive
+        hook.selectToReplace = !selfActive && currentApp?.bundleIdentifier.map(Self.browserApps.contains) == true
         refresh()
     }
 
+    /// With "remember mode per app", the front app gets its own last mode.
+    /// Apps without one get the global mode.
+    private func restoreAppMode() {
+        guard prefs.rememberPerApp, let id = currentApp?.bundleIdentifier else { return }
+        let mode = appModes[id] ?? defaults.bool(forKey: Preferences.Key.enabled)
+        if hook.enabled != mode { hook.enabled = mode }
+    }
+
     private func refresh() {
-        let method = defaults.integer(forKey: Key.method)
-        telexItem.state = method == 0 ? .on : .off
-        vniItem.state = method == 1 ? .on : .off
-        modernItem.state = defaults.bool(forKey: Key.modernTone) ? .on : .off
+        telexItem.state = prefs.method == VK_METHOD_TELEX ? .on : .off
+        vniItem.state = prefs.method == VK_METHOD_VNI ? .on : .off
+        modernItem.state = prefs.modernTone ? .on : .off
         enabledItem.state = hook.enabled ? .on : .off
+        enabledItem.title = "Vietnamese  (\(prefs.shortcut.display))"
 
         let conflicts = runningConflicts().compactMap(\.localizedName)
         conflictItem.isHidden = conflicts.isEmpty
         conflictItem.title = "⚠︎ \(conflicts.joined(separator: ", ")) is also running. Quit it"
 
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         guard hook.isRunning else {
             button.image = StatusIcon.image(letter: "!", filled: false, dot: false)
             button.toolTip = "ViKey needs Accessibility permission"
@@ -139,7 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let vietnamese = hook.enabled && !hook.bypass
         button.image = StatusIcon.image(letter: hook.enabled ? "V" : "E", filled: vietnamese, dot: !conflicts.isEmpty)
         var tip = hook.enabled ? "ViKey: Vietnamese" : "ViKey: English"
-        if hook.enabled, currentAppExcluded { tip += " (off in \(currentApp?.localizedName ?? "this app"): excluded)" }
+        if hook.enabled, hook.bypass, currentAppExcluded, !selfActive {
+            tip += " (off in \(currentApp?.localizedName ?? "this app"): excluded)"
+        }
         if hook.enabled, inputMethodActive { tip += " (off: a system input method is selected)" }
         if !conflicts.isEmpty { tip += "\nQuit \(conflicts.joined(separator: ", ")) to avoid lost characters" }
         button.toolTip = tip
@@ -147,28 +254,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_: NSMenu) {
         refresh()
+        autocorrectItem.isHidden = !autocorrectEnabled
         let name = currentApp?.localizedName ?? "Current App"
         excludeCurrentItem.title = "Exclude “\(name)”"
         excludeCurrentItem.state = currentAppExcluded ? .on : .off
         excludeCurrentItem.isEnabled = currentApp?.bundleIdentifier != nil
         excludedListItem.submenu = excludedAppsMenu()
+        prefs.refreshLaunchAtLogin()
+        loginItem.state = prefs.launchAtLogin ? .on : .off
     }
 
     private func excludedAppsMenu() -> NSMenu {
         let menu = NSMenu()
-        let ids = excludedApps
+        let ids = prefs.excludedApps
         let header = NSMenuItem(title: ids.isEmpty ? "No excluded apps" : "Click an app to remove it", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
-        for id in ids.sorted(by: { displayName($0).localizedStandardCompare(displayName($1)) == .orderedAscending }) {
-            let item = NSMenuItem(title: displayName(id), action: #selector(removeExcluded(_:)), keyEquivalent: "")
+        for id in AppInfo.sortedByName(ids) {
+            let item = NSMenuItem(title: AppInfo.name(id), action: #selector(removeExcluded(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = id
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                let icon = NSWorkspace.shared.icon(forFile: url.path)
-                icon.size = NSSize(width: 16, height: 16)
-                item.image = icon
-            }
+            item.image = AppInfo.icon(id)
             menu.addItem(item)
         }
         menu.addItem(.separator())
@@ -178,24 +284,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return menu
     }
 
-    private func displayName(_ bundleID: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
-        return FileManager.default.displayName(atPath: url.path)
-    }
-
     private func setExcluded(_ bundleID: String, _ excluded: Bool) {
-        var ids = excludedApps.filter { $0 != bundleID }
+        var ids = prefs.excludedApps.filter { $0 != bundleID }
         if excluded { ids.append(bundleID) }
-        excludedApps = ids
-        updateBypass()
+        prefs.excludedApps = ids
     }
 
     // MARK: Observers
 
     @objc private func appActivated(_ note: Notification) {
-        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              app != .current else { return }
-        currentApp = app
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        selfActive = app == .current
+        if !selfActive {
+            currentApp = app
+            restoreAppMode()
+        }
         updateBypass()
     }
 
@@ -214,8 +317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Actions
 
+    /// Saves the new mode as the global mode and, with "remember mode per
+    /// app", as the front app's mode.
     private func enabledChanged() {
-        defaults.set(hook.enabled, forKey: Key.enabled)
+        defaults.set(hook.enabled, forKey: Preferences.Key.enabled)
+        if prefs.rememberPerApp, !selfActive, let id = currentApp?.bundleIdentifier {
+            appModes[id] = hook.enabled
+        }
         refresh()
     }
 
@@ -225,16 +333,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func selectMethod(_ sender: NSMenuItem) {
-        defaults.set(sender.tag, forKey: Key.method)
-        engine.setMethod(sender.tag)
-        refresh()
+        prefs.method = sender.tag
     }
 
     @objc private func toggleModernTone() {
-        let modern = !defaults.bool(forKey: Key.modernTone)
-        defaults.set(modern, forKey: Key.modernTone)
-        engine.setModernTone(modern)
-        refresh()
+        prefs.modernTone.toggle()
     }
 
     @objc private func toggleExcludeCurrent() {
@@ -248,19 +351,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func addExcludedApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "Exclude"
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            if let id = Bundle(url: url)?.bundleIdentifier { setExcluded(id, true) }
-        }
+        for id in AppInfo.choose(prompt: "Exclude") { setExcluded(id, true) }
     }
 
     @objc private func quitConflictingApps() {
         runningConflicts().forEach { $0.terminate() }
+    }
+
+    @objc private func openKeyboardSettings() {
+        NSWorkspace.shared.open(Self.keyboardSettingsURL)
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        guard let error = prefs.setLaunchAtLogin(!prefs.launchAtLogin) else { return }
+        let alert = NSAlert()
+        alert.messageText = "ViKey cannot change its login item"
+        alert.informativeText = error
+        activateApp()
+        alert.runModal()
+    }
+
+    @objc private func showSettings() {
+        settingsWindow.show()
+    }
+
+    private func startRecordingShortcut() {
+        prefs.recordingShortcut = true
+        hook.onRecord = { [weak self] shortcut in
+            guard let self else { return }
+            prefs.recordingShortcut = false
+            if let shortcut { prefs.shortcut = shortcut }
+        }
+    }
+
+    private func cancelRecordingShortcut() {
+        hook.onRecord = nil
+        prefs.recordingShortcut = false
+    }
+
+    /// Converts the clipboard's plain text in place. Rich content on the
+    /// clipboard is replaced by the plain result.
+    @objc private func convertClipboard(_ sender: NSMenuItem) {
+        let pasteboard = NSPasteboard.general
+        guard let string = pasteboard.string(forType: .string), !string.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let units = Array(string.utf16)
+        var length: UInt32 = 0
+        guard let converted = vk_convert(UInt32(sender.tag), units, UInt32(units.count), &length) else {
+            NSSound.beep()
+            return
+        }
+        let result = String(utf16CodeUnits: converted, count: Int(length))
+        vk_string_free(converted, length)
+        pasteboard.clearContents()
+        pasteboard.setString(result, forType: .string)
     }
 }

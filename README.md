@@ -7,32 +7,95 @@ Vietnamese keyboard for macOS, in the style of EVKey and OpenKey. It runs as a m
 
 ## Build
 
-Rust comes from `mise.toml`. Swift comes from the Xcode Command Line Tools.
+Prerequisites:
+
+- Rust from `mise.toml` (edition 2024, Rust 1.85 or later).
+- Swift from the Xcode Command Line Tools (`xcode-select --install`).
+- macOS 13 or later.
 
 ```sh
 make test     # engine unit tests
+make check    # engine unit tests plus a Swift type check
+make app      # build and sign build/ViKey.app
 make run      # build build/ViKey.app and open it
-make install  # copy to /Applications
+make install  # build, quit a running copy, copy to /Applications
 ```
 
-On first launch, grant Accessibility in System Settings → Privacy & Security → Accessibility. The menu bar shows `V⚠︎` until you do.
+On first launch, grant Accessibility in System Settings → Privacy & Security → Accessibility. The menu bar shows an outlined `!` until you do.
 
-The build signs the app ad hoc. Each rebuild changes the signature, so macOS can drop the permission. Remove ViKey from the Accessibility list and add it again after a rebuild.
+### Stable signing
+
+Run this once per machine:
+
+```sh
+tools/make-signing-cert.sh
+```
+
+It creates the self-signed code-signing identity "ViKey Local Signing" in the login keychain. If the script finds the identity, it does nothing.
+
+macOS ties the Accessibility grant to the code signature. An ad hoc signature changes on each rebuild, so macOS drops the grant. With the stable identity, the signature pins the certificate, and the grant survives rebuilds. `make app` uses the identity when it exists and signs ad hoc when it does not. To force ad hoc, run `make app SIGN_ID=-`.
+
+After you change from ad hoc to the stable identity, remove ViKey from the Accessibility list and add it again one time.
 
 ## Use
 
 | Action | Key |
 | --- | --- |
-| Switch Vietnamese / English | ⌃Space (Control+Space) |
+| Switch Vietnamese / English | ⌃Space (Control+Space). Change it in Settings. |
 | Telex | `aa`→â `aw`→ă `ee`→ê `oo`→ô `ow`→ơ `uw`/`w`→ư `dd`→đ; tones `s f r x j`, `z` clears |
 | VNI | `6`→â ê ô `7`→ơ ư `8`→ă `9`→đ; tones `1`–`5`, `0` clears |
 | Undo a transformation | type the key again (`ass`→`as`) |
 
-The menu bar key is filled with `V` while ViKey types Vietnamese. An outlined `V` means Vietnamese mode is on but ViKey is off in the front app (the app is excluded, or a system input method is selected). An outlined `E` means English mode. "Modern tone placement" puts the tone on the second vowel of open `oa`, `oe`, `uy` (hoà, khoẻ, thuỷ). Off gives hòa, khỏe, thủy.
+The menu bar key is filled with `V` while ViKey types Vietnamese. An outlined `V` means Vietnamese mode is on but ViKey is off in the front app (the app is excluded, or a system input method is selected). An outlined `E` means English mode.
+
+The menu has the quick controls: the Vietnamese switch, Telex or VNI, modern tone placement, app exclusion, clipboard conversion, launch at login, Settings… (⌘,) and Quit.
+
+### Settings
+
+Open Settings… from the menu. ViKey saves each change at once and applies it to typing at once.
+
+General:
+
+- **Input method**: Telex or VNI.
+- **Modern tone placement**: puts the tone on the second vowel of open `oa`, `oe`, `uy` (hoà, khoẻ, thuỷ). Off gives hòa, khỏe, thủy.
+- **Restore English words**: at the end of a word, ViKey puts back the keys you typed when all of these are true: the word has a vowel, ViKey changed it, you did not undo a mark in it, and it is not Vietnamese. So `wow` (shown `ươ`), `text` (shown `tẽt`) and `facebook` come back as typed. On by default.
+  - A word counts as Vietnamese when it is a real syllable, or when it has no tone yet and a toned form is a real syllable. So `viêt` stays, and Backspace then `j` still gives `việt`.
+  - An undo means you already chose the text: `ass` gives `as` and `classs` gives `class`. Plain `class` gives `clas` here, as in plain Telex.
+  - ViKey checks words against the list of 6,969 Vietnamese syllables in `core/data/syllables.txt`. An English word whose Telex form is a real syllable stays Vietnamese: `test` gives `tét` and `mix` gives `mĩ`. Switch to English (⌃Space) for such words.
+  - Words with no vowel stay as shown, so `ddc` keeps `đc`.
+- **Free marking**: a mark key can change a letter further back in the word (`tana` → `tân`). Off: `aa`, `aw`, `ee`, `oo`, `ow`, `uw`, `dd` (VNI `6`–`9`) change only the last letter of the word, or a `uo` pair at the end. Otherwise ViKey types the key as a letter: `tana` stays `tana`. Tone keys work anywhere in both modes. On by default.
+- **Telex brackets**: `[` types `ơ`, `]` types `ư`, `{` types `Ơ` and `}` types `Ư`. Telex only. Off by default.
+- **Switch Vietnamese / English**: click Record, then press the new shortcut. It must use ⌃, ⌥ or ⌘. Escape or a click cancels. The shortcut works in every app, excluded apps too, and the app never sees it.
+- **Remember mode per app**: each app keeps its own Vietnamese / English mode. When you switch with the shortcut or the menu, ViKey saves the mode for the front app. An app that you did not switch in gets the last mode you chose. Off by default.
+- **Launch at login**: starts ViKey when you log in. macOS starts the copy at the path where you turned this on, so run `make install` and turn it on in /Applications/ViKey.app. If macOS refuses, ViKey shows the reason. You can also change it in System Settings → General → Login Items.
+
+Apps: the list of excluded apps. See [Exclude apps](#exclude-apps).
+
+Macros: abbreviations that expand when you end the word (with a space, punctuation, Return or an arrow key), for example `vn` → `Việt Nam`. The abbreviation must match the keys you typed for one word exactly, case included, so it can contain only letters (and digits in VNI). A macro wins over Restore English words. To add one, fill in both fields and click Add. To edit one, select its row, change the fields and click Save. Remove deletes the selected row.
+
+### Backspace
+
+Backspace deletes one character of the word and keeps the word open, so the next keys keep composing it.
+
+Backspace right after a space or a punctuation mark deletes that character and reopens the word before it: `vieet`, space, Backspace, `j` gives `việt`. Any other key, a click or a cursor move first, and the word stays closed. A word that a macro expanded does not reopen. A word that ViKey restored to English reopens as typed and stays English: `class`, space, Backspace, `es` gives `classes`.
 
 ### Exclude apps
 
-"Exclude “App”" in the menu turns Vietnamese typing off in the app that was in front before you opened the menu. Keys in that app always pass through unchanged. ⌃Space still switches the global mode, and the icon shows the switch. "Excluded Apps" lists the excluded apps. Click an app to remove it, or use "Add App…" to pick one from /Applications.
+"Exclude “App”" in the menu turns Vietnamese typing off in the app that was in front before you opened the menu. Keys in that app always pass through unchanged. The switch shortcut still changes the global mode, and the icon shows the switch. "Excluded Apps" in the menu and the Apps tab in Settings list the excluded apps. Remove an app there, or use "Add App…" to pick one from /Applications.
+
+### Browsers
+
+Address bars in browsers complete the text as you type. A Delete key there removes the suggestion, not a character, so a rewrite with Delete keys loses letters. In Chrome, Safari, Firefox, Zen, Arc, Edge, Brave, Vivaldi and Opera, ViKey selects the old characters with Shift+Left and types the new text over the selection. Other apps get Delete keys.
+
+### Convert clipboard
+
+"Convert Clipboard" in the menu converts the plain text on the clipboard and puts the result back as plain text:
+
+- Remove Accents: `Tiếng Việt` → `Tieng Viet`.
+- Unicode → TCVN3 and TCVN3 → Unicode: the TCVN3 (ABC) legacy encoding, for `.Vn` fonts.
+- Unicode → VNI Windows and VNI Windows → Unicode: the VNI legacy encoding, for `VNI-` fonts.
+
+Copy the text, choose the conversion, then paste. The conversion drops rich text formatting.
 
 ## Lost characters
 
@@ -43,7 +106,7 @@ ViKey rewrites text with synthetic backspaces. A second tool that does the same 
 - It pauses while a system input method (for example Apple's Vietnamese Telex) is selected. It works with keyboard layouts such as ABC.
 - When EVKey, OpenKey, GoTiengViet or PHTV runs, the menu bar key shows a dot. The first menu item quits the other app.
 
-macOS "Correct spelling automatically" checks words against English. When you press space it can turn a correct Vietnamese word back into English, for example `quà` into `qua`. Turn it off in System Settings → Keyboard → Text Input → Edit.
+macOS "Correct spelling automatically" checks words against English. When you press space it can turn a correct Vietnamese word back into English, for example `quà` into `qua`. While this option is on, the menu shows "⚠︎ macOS autocorrect can change Vietnamese words". Click it to open System Settings → Keyboard, then turn the option off under Text Input → Edit.
 
 ## Icon
 
@@ -51,7 +114,7 @@ macOS "Correct spelling automatically" checks words against English. When you pr
 
 ## Known limits
 
-- Browser address bars and other autocomplete fields can fight with the synthetic backspaces. Exclude the app if this happens.
+- Autocomplete fields outside the listed browsers can fight with the synthetic backspaces. Exclude the app if this happens.
 - Terminal apps that turn on the kitty keyboard protocol "report all keys" mode get the synthetic text as a key code plus associated text. Apps that ignore the associated text see a wrong letter. Plain shells (fish, zsh) are not affected.
-- A cursor move or click forgets the current word. Going back into a word does not restore it.
+- A cursor move or click forgets the current word. Only Backspace right after a space or punctuation mark reopens a word.
 - Output is Unicode (NFC) only.
