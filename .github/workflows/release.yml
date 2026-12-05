@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The bundle build number is the commit count. It needs full history.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Set version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      # app/Info.plist holds the version for local builds. The tag must match
+      # it. A prerelease suffix (1.2.0-rc.1) is not compared.
+      - name: Check version
+        run: |
+          plist=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" app/Info.plist)
+          if [ "$plist" != "${VERSION%%-*}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match CFBundleShortVersionString $plist in app/Info.plist."
+            exit 1
+          fi
+
+      - run: make test
+      - run: make dist VERSION="$VERSION"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=
+          case $VERSION in *-*) flags=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            "build/dist/ViKey-$VERSION.zip" \
+            "build/dist/ViKey-$VERSION.dmg" \
+            build/dist/SHA256SUMS \
+            --title "ViKey $VERSION" --generate-notes --verify-tag $flags
+
+      # The default token cannot push to another repository. Set the secret
+      # HOMEBREW_TAP_TOKEN to a token with Contents write access to
+      # vnntsu/homebrew-tap. Prereleases do not update the cask.
+      - name: Update Homebrew cask
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          case $VERSION in *-*)
+            echo "Prerelease. The cask stays at the last release."
+            exit 0 ;;
+          esac
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set. Run tools/update-cask.sh $VERSION on your machine to update the cask."
+            exit 0
+          fi
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          GH_TOKEN="$HOMEBREW_TAP_TOKEN" ZIP="build/dist/ViKey-$VERSION.zip" tools/update-cask.sh "$VERSION"

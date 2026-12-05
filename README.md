@@ -5,6 +5,54 @@ Vietnamese keyboard for macOS, in the style of EVKey and OpenKey. It runs as a m
 - `core/`: Rust composition engine (Telex, VNI, tone placement) behind a C ABI (`core/include/vikey.h`).
 - `app/`: Swift menu bar host. A `CGEventTap` sends each key to the engine and replays its edits as backspaces plus Unicode text.
 
+## Install
+
+ViKey needs macOS 13 or later. One build runs on Apple silicon and Intel Macs.
+
+### Homebrew
+
+```sh
+brew install --cask vnntsu/tap/vikey
+```
+
+`brew upgrade --cask vikey` installs a new release.
+
+### Download
+
+Download `ViKey-X.Y.Z.dmg` or `ViKey-X.Y.Z.zip` from [Releases](https://github.com/vnntsu/vikey/releases).
+
+- DMG: open it and drag ViKey to Applications.
+- Zip: open it and move ViKey.app to /Applications.
+
+To check a download, put `SHA256SUMS` in the same folder and run `shasum -a 256 -c SHA256SUMS --ignore-missing`.
+
+### First launch
+
+ViKey does not have an Apple Developer ID signature and is not notarized. Release builds are signed ad hoc. macOS blocks the first launch of a downloaded copy. On macOS 15 and later, Control-click → Open does not bypass the block. Do these steps:
+
+1. Open ViKey. macOS shows that it did not open ViKey. Click Done.
+2. Open System Settings → Privacy & Security, then scroll to Security.
+3. Click Open Anyway next to the message about ViKey, then enter your password.
+4. Open ViKey again. Click Open Anyway in the dialog.
+
+Or remove the quarantine attribute in Terminal, then open ViKey:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/ViKey.app
+```
+
+Then grant Accessibility: System Settings → Privacy & Security → Accessibility, turn on ViKey. The menu bar shows an outlined `!` until you do.
+
+### Update
+
+Each release has a new ad hoc signature. macOS ties the Accessibility grant to the signature, so after an update ViKey cannot read keys. The switch in the list can still show on. After each update:
+
+1. Quit ViKey.
+2. Open System Settings → Privacy & Security → Accessibility.
+3. Select ViKey and click − to remove it.
+4. Click +, select /Applications/ViKey.app, then turn it on.
+5. Open ViKey. If macOS blocks it, do the [first launch](#first-launch) steps again.
+
 ## Build
 
 Prerequisites:
@@ -118,3 +166,40 @@ macOS "Correct spelling automatically" checks words against English. When you pr
 - Terminal apps that turn on the kitty keyboard protocol "report all keys" mode get the synthetic text as a key code plus associated text. Apps that ignore the associated text see a wrong letter. Plain shells (fish, zsh) are not affected.
 - A cursor move or click forgets the current word. Only Backspace right after a space or punctuation mark reopens a word.
 - Output is Unicode (NFC) only.
+
+## Release
+
+For maintainers.
+
+1. Set `CFBundleShortVersionString` in `app/Info.plist` to the new version `X.Y.Z`. Commit and push to `main`.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+The tag starts `.github/workflows/release.yml`. The workflow:
+
+1. Stops if the tag does not match `CFBundleShortVersionString`. It ignores a prerelease suffix (`vX.Y.Z-rc.1`).
+2. Runs `make test`.
+3. Runs `make dist VERSION=X.Y.Z`.
+4. Creates the GitHub Release `vX.Y.Z` with `ViKey-X.Y.Z.zip`, `ViKey-X.Y.Z.dmg`, `SHA256SUMS` and generated notes. A tag with a suffix gives a prerelease.
+5. Updates `Casks/vikey.rb` in [vnntsu/homebrew-tap](https://github.com/vnntsu/homebrew-tap) to the new version and zip checksum, if the secret `HOMEBREW_TAP_TOKEN` is set. Prereleases do not change the cask.
+
+`HOMEBREW_TAP_TOKEN` is a fine-grained personal access token with Contents read and write access to vnntsu/homebrew-tap. If the secret is not set, update the cask on your machine after the release is published:
+
+```sh
+tools/update-cask.sh X.Y.Z
+```
+
+The script needs `gh` logged in with push access to the tap. It downloads the release zip, renders `packaging/vikey.rb.template` into a temporary clone of the tap, commits "Update vikey to X.Y.Z" and pushes.
+
+To build the release files on your machine, add the Intel target once, then run `make dist`:
+
+```sh
+rustup target add x86_64-apple-darwin
+make dist VERSION=X.Y.Z
+```
+
+`make dist` writes a universal, ad hoc signed `ViKey.app`, the zip, the DMG and `SHA256SUMS` to `build/dist`. It sets the bundle version to `VERSION` and the build number to the commit count. The app bundle and the DMG include `LICENSE` and `THIRD_PARTY_NOTICES.md`.
