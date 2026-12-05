@@ -20,14 +20,16 @@ cask "vikey" do
 
   zap trash: "~/Library/Preferences/dev.vnntsu.vikey.plist"
 
-  caveats do
-    puts <<~EOS
-      ViKey is not notarized. macOS blocks the first launch.
-      To allow it, open the app once, then click Open Anyway in:
-        System Settings → Privacy & Security
-      Or remove the quarantine attribute:
-        xattr -dr com.apple.quarantine #{appdir}/ViKey.app
-    EOS
-    unsigned_accessibility
-  end
+  caveats <<~EOS
+    ViKey is not notarized. macOS blocks the first launch of each new version.
+    To allow it, open the app once, then click Open Anyway in:
+      System Settings → Privacy & Security
+    Or remove the quarantine attribute:
+      xattr -dr com.apple.quarantine #{appdir}/ViKey.app
+
+    ViKey reads keys through Accessibility. Turn it on in:
+      System Settings → Privacy & Security → Accessibility
+    Releases are signed with a stable certificate, so the grant stays
+    across updates.
+  EOS
 end

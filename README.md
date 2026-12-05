@@ -28,7 +28,7 @@ To check a download, put `SHA256SUMS` in the same folder and run `shasum -a 256 
 
 ### First launch
 
-ViKey does not have an Apple Developer ID signature and is not notarized. Release builds are signed ad hoc. macOS blocks the first launch of a downloaded copy. On macOS 15 and later, Control-click → Open does not bypass the block. Do these steps:
+ViKey does not have an Apple Developer ID signature and is not notarized. Release builds are signed with a self-signed certificate. macOS blocks the first launch of each downloaded version. On macOS 15 and later, Control-click → Open does not bypass the block. Do these steps:
 
 1. Open ViKey. macOS shows that it did not open ViKey. Click Done.
 2. Open System Settings → Privacy & Security, then scroll to Security.
@@ -45,13 +45,15 @@ Then grant Accessibility: System Settings → Privacy & Security → Accessibili
 
 ### Update
 
-Each release has a new ad hoc signature. macOS ties the Accessibility grant to the signature, so after an update ViKey cannot read keys. The switch in the list can still show on. After each update:
+Each new version needs the [first launch](#first-launch) steps again, because macOS checks each download.
+
+From 0.1.1 on, releases are signed with the same certificate. macOS ties the Accessibility grant to that certificate, so the grant stays across updates. Version 0.1.0 was signed ad hoc. After you update from 0.1.0, do these steps one time:
 
 1. Quit ViKey.
 2. Open System Settings → Privacy & Security → Accessibility.
 3. Select ViKey and click − to remove it.
 4. Click +, select /Applications/ViKey.app, then turn it on.
-5. Open ViKey. If macOS blocks it, do the [first launch](#first-launch) steps again.
+5. Open ViKey.
 
 ## Build
 
@@ -185,15 +187,25 @@ The tag starts `.github/workflows/release.yml`. The workflow:
 2. Runs `make test`.
 3. Runs `make dist VERSION=X.Y.Z`.
 4. Creates the GitHub Release `vX.Y.Z` with `ViKey-X.Y.Z.zip`, `ViKey-X.Y.Z.dmg`, `SHA256SUMS` and generated notes. A tag with a suffix gives a prerelease.
-5. Updates `Casks/vikey.rb` in [vnntsu/homebrew-tap](https://github.com/vnntsu/homebrew-tap) to the new version and zip checksum, if the secret `HOMEBREW_TAP_TOKEN` is set. Prereleases do not change the cask.
+5. Updates `Casks/vikey.rb` in [vnntsu/homebrew-tap](https://github.com/vnntsu/homebrew-tap) to the new version and zip checksum. Prereleases do not change the cask.
 
-`HOMEBREW_TAP_TOKEN` is a fine-grained personal access token with Contents read and write access to vnntsu/homebrew-tap. If the secret is not set, update the cask on your machine after the release is published:
+The workflow uses these repository secrets:
+
+| Secret | Use |
+| --- | --- |
+| `RELEASE_CERT_P12` | Base64 of the PKCS#12 file of the self-signed identity "ViKey Release Signing". |
+| `RELEASE_CERT_PASSWORD` | Password of that PKCS#12 file. |
+| `HOMEBREW_TAP_DEPLOY_KEY` | Private SSH key of a deploy key with write access to vnntsu/homebrew-tap. |
+
+Keep the release certificate. A new certificate changes the designated requirement, and every user then must grant Accessibility again. The maintainer's login keychain holds a copy of the identity. Export it from Keychain Access if you must set the secrets again.
+
+Without `RELEASE_CERT_P12`, the app is signed ad hoc. Without `HOMEBREW_TAP_DEPLOY_KEY`, update the cask on your machine after the release is published:
 
 ```sh
 tools/update-cask.sh X.Y.Z
 ```
 
-The script needs `gh` logged in with push access to the tap. It downloads the release zip, renders `packaging/vikey.rb.template` into a temporary clone of the tap, commits "Update vikey to X.Y.Z" and pushes.
+The script downloads the release zip, renders `packaging/vikey.rb.template` into a temporary clone of the tap, commits "Update vikey to X.Y.Z" and pushes. On your machine it pushes with `gh` credentials. With `TAP_SSH_KEY=path` it pushes over SSH with that key.
 
 To build the release files on your machine, add the Intel target once, then run `make dist`:
 
@@ -202,4 +214,4 @@ rustup target add x86_64-apple-darwin
 make dist VERSION=X.Y.Z
 ```
 
-`make dist` writes a universal, ad hoc signed `ViKey.app`, the zip, the DMG and `SHA256SUMS` to `build/dist`. It sets the bundle version to `VERSION` and the build number to the commit count. The app bundle and the DMG include `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+`make dist` writes a universal `ViKey.app`, the zip, the DMG and `SHA256SUMS` to `build/dist`. It signs ad hoc unless you pass `DIST_SIGN_ID="ViKey Release Signing"`. It sets the bundle version to `VERSION` and the build number to the commit count. The app bundle and the DMG include `LICENSE` and `THIRD_PARTY_NOTICES.md`.

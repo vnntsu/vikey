@@ -40,8 +40,11 @@ app: core
 		-o $(APP)/Contents/MacOS/ViKey
 	codesign --force --sign "$(SIGN_ID)" $(APP)
 
-# Release build: a universal (arm64 + x86_64) app, signed ad hoc, packed as
-# a zip and a DMG with SHA-256 sums. Usage: make dist VERSION=x.y.z
+# Release build: a universal (arm64 + x86_64) app, packed as a zip and a DMG
+# with SHA-256 sums. Usage: make dist VERSION=x.y.z [DIST_SIGN_ID=identity]
+# The release workflow signs with the stable "ViKey Release Signing"
+# certificate, so the users' Accessibility grant survives updates. Without
+# DIST_SIGN_ID the app is signed ad hoc.
 # The bundle gets VERSION and the commit count as its versions. The source
 # app/Info.plist does not change. The zip leaves out extended attributes:
 # unzip (Homebrew uses it) writes them as ._ files into the bundle, and these
@@ -52,6 +55,7 @@ DIST_APP    := $(DIST_STAGE)/ViKey.app
 DIST_OBJ    := build/universal
 DIST_PLIST  := $(DIST_APP)/Contents/Info.plist
 BUILD_NUMBER ?= $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
+DIST_SIGN_ID ?= -
 
 dist:
 	@test -n "$(VERSION)" || { echo "Usage: make dist VERSION=x.y.z" >&2; exit 1; }
@@ -72,7 +76,7 @@ dist:
 		-c "Set :CFBundleShortVersionString $(VERSION)" \
 		-c "Set :CFBundleVersion $(BUILD_NUMBER)" $(DIST_PLIST)
 	cp $(RESOURCES) $(DIST_APP)/Contents/Resources/
-	codesign --force --deep --sign - $(DIST_APP)
+	codesign --force --deep --sign "$(DIST_SIGN_ID)" $(DIST_APP)
 	codesign --verify --strict $(DIST_APP)
 	ditto -c -k --norsrc --noextattr --keepParent $(DIST_APP) $(DIST)/ViKey-$(VERSION).zip
 	cp $(NOTICES) $(DIST_STAGE)/

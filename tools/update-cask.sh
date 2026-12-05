@@ -9,8 +9,11 @@
 # packaging/vikey.rb.template into a temporary clone of the tap, commits
 # "Update vikey to VERSION" and pushes.
 #
-# It needs gh with push access to the tap. Log in with `gh auth login`, or
-# set GH_TOKEN.
+# It pushes to the tap in one of two ways:
+# - TAP_SSH_KEY=path: over SSH with that key (the release workflow uses the
+#   tap's deploy key).
+# - Otherwise: over HTTPS with gh credentials. Log in with `gh auth login`,
+#   or set GH_TOKEN.
 set -eu
 
 REPO=vnntsu/vikey
@@ -40,7 +43,13 @@ fi
 SHA256=$(shasum -a 256 "$ZIP" | cut -d ' ' -f 1)
 echo "ViKey-$VERSION.zip sha256 $SHA256"
 
-gh repo clone "$TAP" "$WORK/tap" -- --depth 1 --quiet
+if [ -n "${TAP_SSH_KEY:-}" ]; then
+	GIT_SSH_COMMAND="ssh -i $TAP_SSH_KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+	export GIT_SSH_COMMAND
+	git clone --quiet --depth 1 "git@github.com:$TAP.git" "$WORK/tap"
+else
+	gh repo clone "$TAP" "$WORK/tap" -- --depth 1 --quiet
+fi
 mkdir -p "$WORK/tap/Casks"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" \
 	"$ROOT/packaging/vikey.rb.template" >"$WORK/tap/Casks/vikey.rb"
@@ -52,6 +61,10 @@ if git diff --cached --quiet; then
 	exit 0
 fi
 git commit --quiet -m "Update vikey to $VERSION"
-# gh gives git the credentials for an HTTPS remote. An SSH remote ignores this.
-git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --quiet
+if [ -n "${TAP_SSH_KEY:-}" ]; then
+	git push --quiet
+else
+	# gh gives git the credentials for the HTTPS remote.
+	git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --quiet
+fi
 echo "Pushed vikey $VERSION to $TAP."

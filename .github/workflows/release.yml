@@ -12,7 +12,7 @@ jobs:
   release:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The bundle build number is the commit count. It needs full history.
           fetch-depth: 0
@@ -34,7 +34,39 @@ jobs:
           fi
 
       - run: make test
-      - run: make dist VERSION="$VERSION"
+
+      # The stable release certificate keeps the users' Accessibility grant
+      # across updates. It lives in a throwaway keychain on the runner. A fork
+      # without the secrets builds an ad hoc signed app.
+      - name: Import release signing identity
+        env:
+          RELEASE_CERT_P12: ${{ secrets.RELEASE_CERT_P12 }}
+          RELEASE_CERT_PASSWORD: ${{ secrets.RELEASE_CERT_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_CERT_P12" ]; then
+            echo "::warning::RELEASE_CERT_P12 is not set. The app is signed ad hoc."
+            echo "DIST_SIGN_ID=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$RELEASE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          security import "$RUNNER_TEMP/release.p12" -k "$keychain" -f pkcs12 \
+            -P "$RELEASE_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/release.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" > /dev/null
+          # Each keychain path is its own argument, so the word splitting is wanted.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "DIST_SIGN_ID=ViKey Release Signing" >> "$GITHUB_ENV"
+
+      - run: make dist VERSION="$VERSION" DIST_SIGN_ID="$DIST_SIGN_ID"
+      - name: Show signature
+        run: codesign -dr - build/dist/ViKey/ViKey.app
 
       - name: Create GitHub Release
         env:
@@ -48,21 +80,23 @@ jobs:
             build/dist/SHA256SUMS \
             --title "ViKey $VERSION" --generate-notes --verify-tag $flags
 
-      # The default token cannot push to another repository. Set the secret
-      # HOMEBREW_TAP_TOKEN to a token with Contents write access to
-      # vnntsu/homebrew-tap. Prereleases do not update the cask.
+      # The tap's deploy key (secret HOMEBREW_TAP_DEPLOY_KEY) has write access
+      # to vnntsu/homebrew-tap only. Prereleases do not update the cask.
       - name: Update Homebrew cask
         env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           case $VERSION in *-*)
             echo "Prerelease. The cask stays at the last release."
             exit 0 ;;
           esac
-          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set. Run tools/update-cask.sh $VERSION on your machine to update the cask."
+          if [ -z "$HOMEBREW_TAP_DEPLOY_KEY" ]; then
+            echo "::notice::HOMEBREW_TAP_DEPLOY_KEY is not set. Run tools/update-cask.sh $VERSION on your machine to update the cask."
             exit 0
           fi
+          key="$RUNNER_TEMP/tap_key"
+          (umask 077 && printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$key")
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          GH_TOKEN="$HOMEBREW_TAP_TOKEN" ZIP="build/dist/ViKey-$VERSION.zip" tools/update-cask.sh "$VERSION"
+          TAP_SSH_KEY="$key" ZIP="build/dist/ViKey-$VERSION.zip" tools/update-cask.sh "$VERSION"
+          rm "$key"
