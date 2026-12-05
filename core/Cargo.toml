@@ -1,0 +1,12 @@
+[package]
+name = "vikey-core"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "vikey_core"
+crate-type = ["staticlib", "lib"]
+
+[profile.release]
+lto = true
+panic = "abort"
