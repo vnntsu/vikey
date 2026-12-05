@@ -35,6 +35,7 @@ check: test
 app: core
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp app/Info.plist $(APP)/Contents/Info.plist
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" $(APP)/Contents/Info.plist
 	cp $(RESOURCES) $(APP)/Contents/Resources/
 	swiftc -O $(SWIFT_FLAGS) $(SOURCES) $(CORE_LIB) $(FRAMEWORKS) \
 		-o $(APP)/Contents/MacOS/ViKey

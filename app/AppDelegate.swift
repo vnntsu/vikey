@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let convertItem = NSMenuItem(title: "Convert Clipboard", action: nil, keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
     private let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+    private let aboutItem = NSMenuItem(title: "About ViKey", action: #selector(showAbout), keyEquivalent: "")
     private var permissionTimer: Timer?
 
     /// Last frontmost app other than ViKey. The menu acts on it.
@@ -98,6 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func installMainMenu() {
         let main = NSMenu()
         let appMenu = NSMenu()
+        let about = NSMenuItem(title: "About ViKey", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        appMenu.addItem(about)
         appMenu.addItem(NSMenuItem(title: "Quit ViKey", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
@@ -128,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         convertItem.submenu = convertMenu()
         for item in [conflictItem, autocorrectItem, enabledItem, .separator(), telexItem, vniItem, .separator(),
                      modernItem, .separator(), excludeCurrentItem, excludedListItem, .separator(),
-                     convertItem, .separator(), loginItem, settingsItem, .separator()] {
+                     convertItem, .separator(), loginItem, settingsItem, .separator(), aboutItem] {
             item.target = self
             menu.addItem(item)
         }
@@ -152,6 +156,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         return menu
+    }
+
+    /// The standard About panel shows the icon, CFBundleShortVersionString,
+    /// CFBundleVersion and NSHumanReadableCopyright from Info.plist.
+    @objc private func showAbout() {
+        let link = "https://github.com/vnntsu/vikey"
+        let credits = NSAttributedString(string: link, attributes: [
+            .link: URL(string: link)!,
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+        ])
+        activateApp()
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
     /// Prompts for Accessibility once, then retries until the user grants it.

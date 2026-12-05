@@ -60,13 +60,19 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView {
-            GeneralPane(prefs: prefs, actions: actions).tabItem { Text("General") }
-            AppsPane(prefs: prefs, actions: actions, state: appsState).tabItem { Text("Apps") }
-            MacrosPane(prefs: prefs, editor: macroEditor).tabItem { Text("Macros") }
+        VStack(spacing: 8) {
+            TabView {
+                GeneralPane(prefs: prefs, actions: actions).tabItem { Text("General") }
+                AppsPane(prefs: prefs, actions: actions, state: appsState).tabItem { Text("Apps") }
+                MacrosPane(prefs: prefs, editor: macroEditor).tabItem { Text("Macros") }
+            }
+            Text(appVersionDescription())
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .textSelection(.enabled)
         }
         .padding()
-        .frame(width: 560, height: 460)
+        .frame(width: 560, height: 480)
     }
 }
 

@@ -168,3 +168,12 @@ func activateApp() {
         NSApp.activate(ignoringOtherApps: true)
     }
 }
+
+/// "ViKey 0.1.1 (52)": the marketing version and the build number (the
+/// commit count) from the bundle's Info.plist.
+func appVersionDescription() -> String {
+    let info = Bundle.main.infoDictionary ?? [:]
+    let version = info["CFBundleShortVersionString"] as? String ?? "?"
+    let build = info["CFBundleVersion"] as? String ?? "?"
+    return "ViKey \(version) (\(build))"
+}

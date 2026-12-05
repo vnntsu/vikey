@@ -98,7 +98,7 @@ After you change from ad hoc to the stable identity, remove ViKey from the Acces
 
 The menu bar key is filled with `V` while ViKey types Vietnamese. An outlined `V` means Vietnamese mode is on but ViKey is off in the front app (the app is excluded, or a system input method is selected). An outlined `E` means English mode.
 
-The menu has the quick controls: the Vietnamese switch, Telex or VNI, modern tone placement, app exclusion, clipboard conversion, launch at login, Settings… (⌘,) and Quit.
+The menu has the quick controls: the Vietnamese switch, Telex or VNI, modern tone placement, app exclusion, clipboard conversion, launch at login, Settings… (⌘,), About ViKey and Quit. About ViKey shows the version and build number. The Settings window shows them at the bottom too.
 
 ### Settings
 
