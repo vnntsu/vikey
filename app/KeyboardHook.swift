@@ -41,11 +41,15 @@ final class VietEngine {
 final class KeyboardHook {
     /// Tags events this hook posts so it never processes them twice.
     private static let marker: Int64 = 0x564B_4559 // "VKEY"
-    /// Virtual key code for the synthetic text events. It must not be a key the
-    /// user can hold: with `0` (the A key), typing "quas" fast keeps A down
-    /// when `s` arrives, and macOS press-and-hold drops the "á" as a repeat of
-    /// A. 0x34 has no key on current Mac keyboards.
-    private static let textKeyCode: CGKeyCode = 0x34
+    /// Virtual key code for the synthetic text events. Two rules:
+    /// - It must not be a key the user can hold. With `0` (the A key), typing
+    ///   "quas" fast keeps A down when `s` arrives, and macOS press-and-hold
+    ///   drops the "á" as a repeat of A.
+    /// - It must have no meaning of its own. Firefox-based browsers (Firefox,
+    ///   Zen) read 0x34 as the PowerBook Enter key: "chans" in an address bar
+    ///   searched for "chan".
+    /// macOS assigns no key to 0x42, so apps use only the event's text.
+    private static let textKeyCode: CGKeyCode = 0x42
     /// Some apps read only the first 20 UTF-16 units of a key event's string.
     private static let chunkLength = 20
     /// Flags of a real arrow key. Apps treat an arrow without them as a
